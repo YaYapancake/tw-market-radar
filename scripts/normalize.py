@@ -55,10 +55,14 @@ def normalize(items, window_hours=72):
             dt = dt.replace(tzinfo=TZ)
         if not it.get("_snapshot") and dt is not None and dt < cutoff:
             continue
+        title_key = strip_tail(title)
+        # 只剩來源名的新聞（如「- DIGITIMES」）會因摘要相似而誤聚成事件。
+        if not title_key and it.get("source_type", "news") == "news":
+            continue
         out.append({
             "id": item_id(it),
             "title": title,
-            "title_key": strip_tail(title),
+            "title_key": title_key,
             "url": canon_url(it.get("url")),
             "source": it.get("source", ""),
             "published_at": it.get("published_at"),

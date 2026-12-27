@@ -55,6 +55,10 @@ def test_normalize_strips_google_news_tail():
     assert got[0]["title_key"] == "台積電法說會"
 
 
+def test_normalize_drops_source_only_news():
+    assert N.normalize([mk("- DIGITIMES"), mk("– 經濟日報"), mk("— 其他媒體")]) == []
+
+
 def test_normalize_drops_noise():
     got = N.normalize([mk("鉅亨速報 - Factset 最新調查：某某上修", 1)])
     assert got == []
@@ -100,6 +104,16 @@ def test_dedupe_different_url_kept():
     items = N.normalize([mk("甲公司公告", url="http://mops?co=1"),
                          mk("乙公司公告", url="http://mops?co=2")])
     assert len(D.dedupe(items)) == 2
+
+
+def test_source_only_news_cannot_form_a_top_event():
+    rows = [dict(mk("- DIGITIMES", url="http://x/%d" % i),
+                 source="DigiTimes", summary="DIGITIMES") for i in range(30)]
+    title = "台積電法說會 - DIGITIMES"
+    rows.append(dict(mk(title), source="DigiTimes"))
+    items = C.classify(N.normalize(rows), INDS, STOCKS)
+    events = D.cluster(D.dedupe(items))
+    assert [(e["title"], e["count"]) for e in events] == [(title, 1)]
 
 
 def test_cluster_merges_similar_titles():
