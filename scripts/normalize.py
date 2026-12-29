@@ -13,6 +13,13 @@ _TAIL = re.compile(r"\s*[-–—]\s*[^-–—]{2,16}$")
 NOISE = [re.compile(r"鉅亨速報.*Factset"), re.compile(r"^\s*Re:\s*\[閒聊\]")]
 
 
+# 僅排除整頁行情模板，保留提及分時圖的分析文章。
+_QUOTE_PAGE = re.compile(
+    r"^.{1,80}?\s*[-–—]\s*(?:分時圖(?:\s*[-–—]\s*ETF)?|(?:價格|績效)\s*[-–—]\s*ETF)"
+    r"(?:\s*[-–—]\s*MoneyDJ(?:理財網)?)?$", re.I)
+_ISSUER = re.compile(r"^(\d{4,6})\s+[^｜|]+[｜|]")
+
+
 def strip_tail(title):
     return _TAIL.sub("", title or "").strip()
 
@@ -55,7 +62,16 @@ def normalize(items, window_hours=72):
             dt = dt.replace(tzinfo=TZ)
         if not it.get("_snapshot") and dt is not None and dt < cutoff:
             continue
-        title_key = strip_tail(title)
+        kind = it.get("source_type", "news")
+        if kind == "news" and _QUOTE_PAGE.fullmatch(title):
+            continue
+        # 官方標題的 -KY 或負成長率不是媒體尾碼。
+        title_key = title if kind == "official" else strip_tail(title)
+        code = str(it.get("_code") or it.get("code") or "").strip()
+        if not code and kind == "official":
+            issuer = _ISSUER.match(title)
+            if issuer:
+                code = issuer.group(1)
         # 只剩來源名的新聞（如「- DIGITIMES」）會因摘要相似而誤聚成事件。
         if not title_key and it.get("source_type", "news") == "news":
             continue
@@ -71,7 +87,7 @@ def normalize(items, window_hours=72):
             "language": it.get("language", "zh"),
             "source_type": it.get("source_type", "news"),
             "hint": it.get("_hint"),
-            "code": it.get("_code"),
+            "code": code or None,
             "broad": bool(it.get("_broad", True)),
         })
     return out

@@ -76,7 +76,9 @@ def main():
 
     # 1. 抓
     news = fetch_news.fetch_all(industries)
-    official = fetch_official.fetch_all([s["code"] for s in stocks])
+    # 官方資料僅採用上市櫃重大訊息及上市月營收，保留其他來源的原始實作。
+    official = fetch_official.fetch_mops() + fetch_official.fetch_revenue(
+        [s["code"] for s in stocks])
     social = fetch_social.fetch_all()
     quotes = fetch_official.fetch_quotes()
     log.info("原始筆數：新聞 %d ／ 官方 %d ／ 社群 %d ／ 行情 %d 檔",

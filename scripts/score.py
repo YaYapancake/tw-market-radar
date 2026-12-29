@@ -66,6 +66,18 @@ def _clip(v, lo=-ACCEL_CLIP, hi=ACCEL_CLIP):
     return max(lo, min(hi, v))
 
 
+def _signals(ev):
+    """事件只負責展示與事件數。報導量、類別和時間一律逐筆歸屬。"""
+    if "_signals" in ev:
+        for industries, kind, broad, dt in ev["_signals"]:
+            yield industries, kind, 1, int(broad), dt
+    else:
+        # 舊版事件沒有逐筆資訊，維持舊介面及算法。
+        n = ev.get("count", 1)
+        for kind in set(ev.get("source_types", [])):
+            yield ev.get("industries", []), kind, n, ev.get("broad_count", n), ev.get("_dt")
+
+
 def compute(industries, events, quotes, window_hours=72):
     """回傳每個產業的分項與總分。"""
     t0 = now()
@@ -78,30 +90,25 @@ def compute(industries, events, quotes, window_hours=72):
                           "official": 0, "events": 0}
 
     for ev in events:
-        dt = ev.get("_dt")
-        is_recent = bool(dt and dt >= recent_cut)
-        types = set(ev.get("source_types", []))
-        n = ev.get("count", 1)
-        # 「量」只算 broad 來源（不分產業、一視同仁抓回來的）。
-        # Google News 是每個產業各查一次、每次都回到上限，
-        # 拿它的筆數跨產業比較等於在比「Google 回幾筆」，不是比熱度。
-        nb = ev.get("broad_count", n)
         for iid in ev.get("industries", []):
-            if iid not in raw:
-                continue
-            r = raw[iid]
-            r["events"] += 1
-            if "official" in types:
-                r["official"] += nb
-            if "social" in types:
-                r["social"] += nb
-                r["social_recent" if is_recent else "social_old"] += nb
-            if "news" in types:
-                r["news"] += nb
-                r["news_all"] += n
-                # 加速度是同一個產業「近 24h vs 前 48h」的比值，
-                # 不跨產業比大小，所以用全部新聞（含 Google News）算才夠靈敏。
-                r["news_recent" if is_recent else "news_old"] += n
+            if iid in raw:
+                raw[iid]["events"] += 1
+        for industries_here, kind, count, broad, dt in _signals(ev):
+            recent = dt is not None and dt >= recent_cut
+            for iid in industries_here:
+                if iid not in raw:
+                    continue
+                r = raw[iid]
+                if kind == "official":
+                    r["official"] += broad
+                elif kind == "social":
+                    r["social"] += broad
+                    r["social_recent" if recent else "social_old"] += broad
+                elif kind == "news":
+                    # 跨產業比較只用廣泛來源，加速度包含關鍵字搜尋。
+                    r["news"] += broad
+                    r["news_all"] += count
+                    r["news_recent" if recent else "news_old"] += count
 
     # 哪些訊號整體有資料？完全沒有的就不計入權重
     has = {

@@ -8,6 +8,8 @@
 
 結果不是十篇重複新聞，而是一個事件掛著多個來源。
 """
+import hashlib
+import json
 import math
 import re
 from collections import Counter, defaultdict
@@ -50,12 +52,44 @@ def cosine(a, b):
     return sum(x * b.get(t, 0.0) for t, x in a.items())
 
 
+_PERIOD = re.compile(r"資料月份\s*([0-9年月./-]+)")
+_REVENUE = re.compile(r"月營收(?:年增|年減|月增|月減)|[｜|]\s*月營收")
+_REPORT_CODE = re.compile(r"^(\d{4,6})(?=\s|[｜|])")
+
+
+def _scope(item):
+    """區隔公司與報表期別。辨識不了發行人的模板只做精確去重。"""
+    title = item.get("title", "")
+    kind = item.get("source_type", "news")
+    official = kind == "official"
+    revenue = "月營收" in item.get("source", "") or _REVENUE.search(title)
+    code = item.get("code")
+    if not (official or revenue or code):
+        return ()
+    if not code:
+        match = _REPORT_CODE.match(title)
+        code = match.group(1) if match else title
+    if revenue:
+        period = _PERIOD.search(item.get("summary", ""))
+        month = period.group(1) if period else (item.get("published_at") or "")[:7]
+        return (kind, code, "revenue", month)
+    return (kind, code, "other")
+
+
 def dedupe(items):
     """第 1、2 層：URL 與標題完全相同。"""
     seen_url, seen_title, out = set(), set(), []
     for it in items:
         u = it.get("url") or ""
+        scope = _scope(it)
         k = re.sub(r"[^\w一-鿿]", "", it.get("title_key", ""))[:48]
+        if scope:
+            # 各公司與期別獨立去重，保留正負號與完整主旨。
+            k = it.get("title_key", "").strip()
+            if u:
+                u = (scope, u)
+            if k:
+                k = (scope, k)
         if u and u in seen_url:
             continue
         if k and k in seen_title:
@@ -65,6 +99,12 @@ def dedupe(items):
         if k:
             seen_title.add(k)
         out.append(it)
+    # 共用網址可能產生相同的舊 ID。只為發生衝突的公司／期別另算穩定 ID。
+    ids = Counter(it.get("id") for it in out)
+    for i, it in enumerate(out):
+        if it.get("id") and ids[it["id"]] > 1 and _scope(it):
+            key = json.dumps([it["id"], _scope(it)], separators=(",", ":"))
+            out[i] = dict(it, id=hashlib.sha1(key.encode()).hexdigest()[:16])
     return out
 
 
@@ -76,7 +116,8 @@ def cluster(items, threshold=SIM_THRESHOLD):
     """
     buckets = defaultdict(list)
     for it in items:
-        buckets[(it["industries"] or ["_none"])[0]].append(it)
+        primary = (it["industries"] or ["_none"])[0]
+        buckets[(primary, _scope(it))].append(it)
 
     events = []
     for _, group in buckets.items():
@@ -105,6 +146,9 @@ def cluster(items, threshold=SIM_THRESHOLD):
                 "published_at": members[0]["published_at"],
                 "_dt": members[0]["_dt"],
                 "summary": members[0].get("summary", ""),
+                # 計分使用完整成員，不受畫面只顯示六筆的限制。build_radar 不匯出此欄。
+                "_signals": [(m["industries"], m["source_type"], m.get("broad", True),
+                              m["_dt"]) for m in members],
                 "members": [{"title": m["title"], "url": m["url"],
                              "source": m["source"], "published_at": m["published_at"]}
                             for m in members[:6]],
