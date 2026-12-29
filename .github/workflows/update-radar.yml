@@ -1,9 +1,6 @@
 name: 更新市場雷達
 
 on:
-  push:
-    branches: [main]
-    paths: ['tests/test_radar_regression.py']
   schedule:
     # 每小時醒來一次，真正要不要跑由 config.json 決定
     #（auto_update 開關 + update_time 時間，都不用改這個檔）
@@ -19,7 +16,6 @@ concurrency:                # 同時只跑一個，避免兩個 job 互相蓋掉
 
 jobs:
   build:
-    if: github.event_name != 'push' || github.event.before == '2ddb6f43ddb45ae9c2445caff6011de3599d694f'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,31 +36,6 @@ jobs:
       - name: 產生雷達（手動）
         if: github.event_name != 'schedule'
         run: python scripts/build_radar.py
-
-      - name: 發布前驗收真實資料
-        if: github.event_name == 'push'
-        run: |
-          python - <<'PYTHON'
-          import json, re
-          from collections import Counter
-          from pathlib import Path
-          def read(k):
-              return json.loads(Path("data", k+".json").read_text())
-          radar, official, news = map(read, ("radar", "official", "news"))
-          assert radar["generated_at"] > "2026-12-29T08:55:50.159969+08:00"
-          assert not radar["ai_enabled"] and not any(i["ai_generated"] for i in radar["industries"])
-          assert radar["counts"]["quotes"] and news and official
-          assert not any("期交所" in x["source"] for x in official)
-          rev = [x for x in official if "月營收" in x["source"]]
-          assert rev and len(rev) == len({x["title"].split()[0] for x in rev})
-          counts = Counter(k for x in official for k in x["industries"])
-          assert all(counts[i["id"]] == i["official_events"] for i in radar["industries"])
-          visible = radar["top_news"] + [e for i in radar["industries"] for e in i["events"]]
-          assert all(e["count"]==1 for e in visible if "證交所·月營收" in e["sources"])
-          assert not any("ic-design" in x["industries"] and re.search("氣球|Balloon", x["title"], re.I) for x in news+visible)
-          assert not any(" - 分時圖 - MoneyDJ" in x["title"] for x in news+visible)
-          print(radar["generated_at"], radar["counts"], "revenue", len(rev), "official", len(official))
-          PYTHON
 
       - name: 有變動才 commit
         run: |
